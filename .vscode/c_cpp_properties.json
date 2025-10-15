@@ -1,0 +1,35 @@
+{
+  "configurations": [
+    {
+      "browse": {
+        "databaseFilename": "${default}",
+        "limitSymbolsToIncludedHeaders": false
+      },
+      "includePath": [
+        "/home/shunsei/ws_robocon/install/turtlebot3_gazebo/include/**",
+        "/home/shunsei/ws_robocon/install/turtlebot3_fake_node/include/**",
+        "/home/shunsei/ws_colon/install/segmented_pointcloud_filter/include/**",
+        "/home/shunsei/ws_colon/install/pointcloud_to_costmap/include/**",
+        "/home/shunsei/ws_colon/install/ndt_omp_ros2/include/**",
+        "/home/shunsei/ws_colon/install/micro_ros_agent/include/**",
+        "/home/shunsei/ws_colon/install/micro_ros_msgs/include/**",
+        "/home/shunsei/ws_colon/install/mediapipe_msgs/include/**",
+        "/home/shunsei/ws_colon/install/livox_ros_driver2/include/**",
+        "/home/shunsei/ws_colon/install/ldlidar_component/include/**",
+        "/home/shunsei/ws_colon/install/laserscan_to_pointcloud/include/**",
+        "/opt/ros/humble/include/**",
+        "/home/shunsei/ws_robocon/src/ransac_localizer/include/**",
+        "/home/shunsei/ws_robocon/src/turtlebot3_simulations/turtlebot3_fake_node/include/**",
+        "/home/shunsei/ws_robocon/src/turtlebot3_simulations/turtlebot3_gazebo/include/**",
+        "/home/shunsei/ws_robocon/src/turtlebot_custom_world/include/**",
+        "/usr/include/**"
+      ],
+      "name": "ROS",
+      "intelliSenseMode": "gcc-x64",
+      "compilerPath": "/usr/bin/gcc",
+      "cStandard": "gnu11",
+      "cppStandard": "c++14"
+    }
+  ],
+  "version": 4
+}

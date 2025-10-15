@@ -1,0 +1,152 @@
+// --- scan点群から隣接する2直線を推定 ---
+std::vector<LineSegment> estimate_lines(const std::vector<std::pair<double,double>> &scan_pts) {
+    struct Point { double x, y; int cluster_id=-1; };
+    std::vector<Point> pts;
+    for (auto &p : scan_pts) pts.push_back({p.first, p.second});
+
+    const double eps = dbscan_eps_;    // 近傍距離[m]
+    const int minPts = dbscan_min_points_; // 最小点数
+
+    int cluster_id = 0;
+
+    auto run_dbscan = [&](std::vector<Point>& pts) {
+        cluster_id = 0;
+        for (size_t i = 0; i < pts.size(); ++i) {
+            if (pts[i].cluster_id != -1) continue;
+
+            std::vector<size_t> neighbors;
+            for (size_t j = 0; j < pts.size(); ++j)
+                if (std::hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) <= eps)
+                    neighbors.push_back(j);
+
+            if (neighbors.size() < minPts) {
+                pts[i].cluster_id = 0;
+                continue;
+            }
+
+            ++cluster_id;
+            pts[i].cluster_id = cluster_id;
+
+            std::vector<size_t> seeds = neighbors;
+            for (size_t k=0; k<seeds.size(); ++k) {
+                size_t idx = seeds[k];
+                if (pts[idx].cluster_id == 0) pts[idx].cluster_id = cluster_id;
+                if (pts[idx].cluster_id != -1) continue;
+                pts[idx].cluster_id = cluster_id;
+
+                // 近傍拡張
+                std::vector<size_t> sub_neighbors;
+                for (size_t j=0;j<pts.size();++j)
+                    if (std::hypot(pts[idx].x - pts[j].x, pts[idx].y - pts[j].y) <= eps)
+                        sub_neighbors.push_back(j);
+                if (sub_neighbors.size() >= minPts)
+                    seeds.insert(seeds.end(), sub_neighbors.begin(), sub_neighbors.end());
+            }
+        }
+    };
+
+    // fit_ransac で inlier も返すように変更
+    auto fit_ransac = [&](const std::vector<Point>& cluster, std::vector<Point>& inlier_pts) -> LineSegment {
+        int RANSAC_ITER = ransac_line_iter_;
+        double RANSAC_THRE = ransac_line_threshould_;
+        double best_a=0, best_b=0;
+        int best_inliers=-1;
+        inlier_pts.clear();
+
+        std::default_random_engine rng(std::random_device{}());
+        std::uniform_int_distribution<size_t> dist(0, cluster.size()-1);
+
+        for (int it=0; it<RANSAC_ITER; ++it) {
+            size_t i1 = dist(rng), i2 = dist(rng);
+            if (i1==i2) continue;
+            double x1=cluster[i1].x, y1=cluster[i1].y;
+            double x2=cluster[i2].x, y2=cluster[i2].y;
+            if (x2==x1) continue; // 垂直線は簡略のためスキップ
+            double a = (y2 - y1)/(x2 - x1);
+            double b = y1 - a*x1;
+
+            std::vector<Point> temp_inliers;
+            for (auto &p : cluster) {
+                double y_est = a*p.x + b;
+                if (std::fabs(p.y - y_est) < RANSAC_THRE) temp_inliers.push_back(p);
+            }
+
+            if (temp_inliers.size() > best_inliers) {
+                best_inliers = temp_inliers.size();
+                best_a = a;
+                best_b = b;
+                inlier_pts = temp_inliers;
+            }
+        }
+
+        double x_min=1e9, x_max=-1e9;
+        for (auto &p : inlier_pts) {
+            if (p.x < x_min) x_min = p.x;
+            if (p.x > x_max) x_max = p.x;
+        }
+        double y_min = best_a*x_min + best_b;
+        double y_max = best_a*x_max + best_b;
+        return {x_min, y_min, x_max, y_max};
+    };
+
+    std::vector<LineSegment> line_segs;
+    LineSegment prev_seg;
+
+    for (int iter=0; iter<2; ++iter) {
+        run_dbscan(pts);
+
+        // クラスタごとに点群抽出
+        std::map<int,std::vector<Point>> clusters_map;
+        for (auto &p : pts) if (p.cluster_id > 0) clusters_map[p.cluster_id].push_back(p);
+
+        if (clusters_map.empty()) {
+            RCLCPP_INFO(this->get_logger(), "Failure clustering (iter=%d)", iter);
+            break;
+        }
+
+        std::vector<Point> selected_cluster;
+        if (iter == 0) {
+            auto largest_cluster_it = std::max_element(
+                clusters_map.begin(), clusters_map.end(),
+                [](const auto &a,const auto &b){ return a.second.size() < b.second.size(); });
+            selected_cluster = largest_cluster_it->second;
+        } else {
+            double min_dist = 1e9;
+            for (auto &[id, cluster] : clusters_map) {
+                double cx=0, cy=0;
+                for (auto &p : cluster) { cx+=p.x; cy+=p.y; }
+                cx /= cluster.size(); cy /= cluster.size();
+
+                double px = (prev_seg.x1 + prev_seg.x2)/2.0;
+                double py = (prev_seg.y1 + prev_seg.y2)/2.0;
+
+                double dist = std::hypot(cx-px, cy-py);
+                if (dist < min_dist) {
+                    min_dist = dist;
+                    selected_cluster = cluster;
+                }
+            }
+        }
+
+        std::vector<Point> inlier_pts;
+        LineSegment seg = fit_ransac(selected_cluster, inlier_pts);
+        line_segs.push_back(seg);
+        prev_seg = seg;
+
+        RCLCPP_INFO(this->get_logger(),
+            "Iter %d: Cluster points=%zu/%zu, inliers=%zu", iter, selected_cluster.size(), scan_pts.size(), inlier_pts.size());
+
+        // --- RANSACにフィットした点のみ削除 ---
+        std::vector<Point> remaining_pts;
+        for (auto &p : pts) {
+            bool is_inlier = false;
+            for (auto &ip : inlier_pts) {
+                if (p.x == ip.x && p.y == ip.y) { is_inlier = true; break; }
+            }
+            if (!is_inlier) remaining_pts.push_back(p);
+        }
+        pts = remaining_pts;
+    }
+
+    return line_segs;
+}
